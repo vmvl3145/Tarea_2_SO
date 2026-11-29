@@ -3,73 +3,156 @@
 MonitorRW::MonitorRW(Politica p, bool registrar_traza)
     : politica(p), registrar_traza(registrar_traza) {}
 
-void MonitorRW::entrar_lectura() {
-    std::unique_lock<std::mutex> lock(m);
+bool MonitorRW::puede_entrar_lectora(long turno) const {
+  if (escritora_activa) return false;
+  switch (politica) {
+    case Politica::Lectores:
+      //R3:no espera por escritoras pendientes
+      return true;
+    case Politica::Escritores:
+      //R4:bloqueada desde que hay escritora activa o esperando
+      return escritoras_pendientes == 0;
+    case Politica::Fifo:
+      //R5:solo si es el frente y es lectora
+      return !cola_turnos.empty() && cola_turnos.front().first == turno &&
+             cola_turnos.front().second == Tipo::Lectora;
+  }
+  return false;
+}
 
-    // TODO(Modulo B):
-    // 1. Si politica == Politica::Fifo, asignar turno consecutivo desde 0 (R5);
-    //    en Lectores y Escritores usar turno = -1.
-    // 2. Si registrar_traza es true, registrar Accion::Pide con id_hebra al adquirir m (R6).
-    // 3. Esperar con cv_lectoras.wait(lock, predicado) segun politica (R3, R4, R5, R7):
-    //    - Lectores: entra si no hay escritora activa (aunque haya escritoras esperando).
-    //    - Escritores: entra si no hay escritora activa ni escritoras esperando.
-    //    - Fifo: entra si no hay escritora activa ni escritora pendiente con turno anterior.
-    // 4. Actualizar contadores de admision y registrar Accion::Entra antes de retornar (R6).
-    (void)politica;
-    if (registrar_traza) {
-        traza.push_back({id_hebra, Tipo::Lectora, Accion::Pide, -1});
-        traza.push_back({id_hebra, Tipo::Lectora, Accion::Entra, -1});
+bool MonitorRW::puede_entrar_escritora(long turno) const {
+  if (escritora_activa || lectoras_activas > 0) return false;
+  switch (politica) {
+    case Politica::Lectores:
+      //R3:espera a que no haya lectoras activas ni pendientes
+      return lectoras_pendientes == 0;
+    case Politica::Escritores:
+      //R4:con el recurso libre, entra sin mas
+      return true;
+    case Politica::Fifo:
+      //R5:solo si es el frente y es escritora
+      return !cola_turnos.empty() && cola_turnos.front().first == turno &&
+             cola_turnos.front().second == Tipo::Escritora;
+  }
+  return false;
+}
+
+void MonitorRW::entrar_lectura() {
+  std::unique_lock<std::mutex> lock(m);
+
+  long turno = -1;
+  if (politica == Politica::Fifo) {
+    turno = siguiente_turno++;
+    cola_turnos.emplace_back(turno, Tipo::Lectora);
+    //R6:guardar turno para anotar Sale con el mismo turno.
+    turno_hebra[id_hebra] = turno;
+  }
+  ++lectoras_pendientes;
+
+  if (registrar_traza) {
+    //R6:Pide antes de esperar.
+    traza.push_back({id_hebra, Tipo::Lectora, Accion::Pide, turno});
+  }
+
+  cv_lectoras.wait(lock, [&] { return puede_entrar_lectora(turno); });
+
+  --lectoras_pendientes;
+  ++lectoras_activas;
+
+  if (politica == Politica::Fifo) {
+    //Admite lectoras consecutivas:retira del frente los turnos de lectora
+    //ya cubiertos por este ingreso
+    while (!cola_turnos.empty() && cola_turnos.front().second == Tipo::Lectora &&
+           cola_turnos.front().first <= turno) {
+      cola_turnos.pop_front();
     }
+  }
+
+  if (registrar_traza) {
+    //R6:Entra solo tras cumplir el predicado
+    traza.push_back({id_hebra, Tipo::Lectora, Accion::Entra, turno});
+  }
 }
 
 void MonitorRW::salir_lectura() {
-    std::unique_lock<std::mutex> lock(m);
+  std::unique_lock<std::mutex> lock(m);
 
-    // TODO(Modulo B):
-    // 1. Decrementar contadores de lectoras activas.
-    // 2. Si registrar_traza es true, registrar Accion::Sale (R6).
-    // 3. Notificar mediante cv_escritoras / cv_lectoras sin dejar hebras habilitadas
-    //    bloqueadas indefinidamente (R7).
-    if (registrar_traza) {
-        traza.push_back({id_hebra, Tipo::Lectora, Accion::Sale, -1});
+  --lectoras_activas;
+
+  //R6:en Fifo, Sale con el turno asignado; en las otras, -1
+  long turno = -1;
+  if (politica == Politica::Fifo) {
+    auto it = turno_hebra.find(id_hebra);
+    if (it != turno_hebra.end()) {
+      turno = it->second;
+      turno_hebra.erase(it);
     }
-    cv_escritoras.notify_all();
-    cv_lectoras.notify_all();
+  }
+
+  if (registrar_traza) {
+    traza.push_back({id_hebra, Tipo::Lectora, Accion::Sale, turno});
+  }
+
+  //R7:notify_all evita despertar a la hebra equivocada
+  cv_lectoras.notify_all();
+  cv_escritoras.notify_all();
 }
 
 void MonitorRW::entrar_escritura() {
-    std::unique_lock<std::mutex> lock(m);
+  std::unique_lock<std::mutex> lock(m);
 
-    // TODO(Modulo B):
-    // 1. Si politica == Politica::Fifo, asignar turno consecutivo desde 0 (R5);
-    //    en Lectores y Escritores usar turno = -1.
-    // 2. Si registrar_traza es true, registrar Accion::Pide con id_hebra al adquirir m (R6).
-    // 3. Esperar con cv_escritoras.wait(lock, predicado) segun politica (R3, R4, R5, R7):
-    //    - Lectores: entra solo sin lectoras activas ni pendientes (y sin escritora activa).
-    //    - Escritores: entra cuando no hay lectoras ni escritora activas.
-    //    - Fifo: entra cuando no hay lectoras ni escritora activas y su turno es el menor pendiente.
-    // 4. Actualizar contadores de admision y registrar Accion::Entra antes de retornar (R6).
-    if (registrar_traza) {
-        traza.push_back({id_hebra, Tipo::Escritora, Accion::Pide, -1});
-        traza.push_back({id_hebra, Tipo::Escritora, Accion::Entra, -1});
-    }
+  long turno = -1;
+  if (politica == Politica::Fifo) {
+    turno = siguiente_turno++;
+    cola_turnos.emplace_back(turno, Tipo::Escritora);
+    //R6:guardar turno para anotar Sale con el mismo turno
+    turno_hebra[id_hebra] = turno;
+  }
+  ++escritoras_pendientes;
+
+  if (registrar_traza) {
+    traza.push_back({id_hebra, Tipo::Escritora, Accion::Pide, turno});
+  }
+
+  cv_escritoras.wait(lock, [&] { return puede_entrar_escritora(turno); });
+
+  --escritoras_pendientes;
+  escritora_activa = true;
+
+  if (politica == Politica::Fifo && !cola_turnos.empty() &&
+      cola_turnos.front().first == turno) {
+    cola_turnos.pop_front();
+  }
+
+  if (registrar_traza) {
+    traza.push_back({id_hebra, Tipo::Escritora, Accion::Entra, turno});
+  }
 }
 
 void MonitorRW::salir_escritura() {
-    std::unique_lock<std::mutex> lock(m);
+  std::unique_lock<std::mutex> lock(m);
 
-    // TODO(Modulo B):
-    // 1. Liberar estado de escritora activa.
-    // 2. Si registrar_traza es true, registrar Accion::Sale (R6).
-    // 3. Notificar a escritoras y lectoras habilitadas segun la politica (R7).
-    if (registrar_traza) {
-        traza.push_back({id_hebra, Tipo::Escritora, Accion::Sale, -1});
+  escritora_activa = false;
+
+  //R6:en Fifo, Sale con el turno asignado; en las otras, -1
+  long turno = -1;
+  if (politica == Politica::Fifo) {
+    auto it = turno_hebra.find(id_hebra);
+    if (it != turno_hebra.end()) {
+      turno = it->second;
+      turno_hebra.erase(it);
     }
-    cv_escritoras.notify_all();
-    cv_lectoras.notify_all();
+  }
+
+  if (registrar_traza) {
+    traza.push_back({id_hebra, Tipo::Escritora, Accion::Sale, turno});
+  }
+
+  cv_escritoras.notify_all();
+  cv_lectoras.notify_all();
 }
 
 std::vector<AnotacionTraza> MonitorRW::obtener_traza() {
-    std::unique_lock<std::mutex> lock(m);
-    return traza;
+  std::unique_lock<std::mutex> lock(m);
+  return traza;
 }
