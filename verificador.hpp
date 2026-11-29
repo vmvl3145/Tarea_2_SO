@@ -10,7 +10,7 @@
 struct ResultadoVerificacion {
   bool politica_ok = false;
   std::string evidencia; // Indicador resumido para imprimir en stdout
-  std::string detalle;   // Explicaciхn legible en caso de fallo o validacion
+  std::string detalle;   // Explicacion legible en caso de fallo o validacion
 };
 
 // Modulo D: Verifica que la traza registrada cumpla:
