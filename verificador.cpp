@@ -2,18 +2,6 @@
 #include <string>
 #include <unordered_map>
 
-    // TODO(Modulo D):
-    // 1. Validar que la traza no este vacia y que cada hebra siga el ciclo Pide -> Entra -> Sale,
-    //    sin hebras pendientes ni activas al terminar (R6).
-    // 2. Verificar exclusion mutua de escritoras y no solapamiento con lectoras.
-    // 3. Validar reglas especificas segun politica:
-    //    - Politica::Lectores   : escritora solo entra sin lectoras activas ni pendientes (R3).
-    //    - Politica::Escritores : lectora no entra si hay escritoras activas o esperando (R4).
-    //    - Politica::Fifo       : turnos consecutivos desde 0; lectoras consecutivas entran
-    //                             simultaneamente salvo escritora pendiente con turno anterior (R5).
-    // 4. Completar res.politica_ok, res.evidencia (indicador resumido) y res.detalle.
-
-
 namespace {
 
 enum class EstadoHebra {
@@ -65,13 +53,13 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
         return construir_fallo("La traza esta vacia.");
     }
 
-    // Contadores de lectores y escritores con sus estado (activo/pendiente)
-    int l_activos = 0;
-    int e_activos = 0;
+    // Contadores de lectoras y escritoras con su estado (activa/pendiente).
+    int l_activas = 0;
+    int e_activas = 0;
     int l_pendientes = 0;
     int e_pendientes = 0;
 
-    // Contadores de evidencia y de pedir/entrada
+    // Contadores de evidencia y de pedir/entrada.
     long evidencia = 0;
     long cont_pides_fifo = 0;
     long cont_entrada_fifo = 0;
@@ -115,21 +103,21 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                         std::to_string(evento.turno) + ").");
                 }
 
-                // Evidencia Escritores (R6): lectores que pidieron con escritores pendientes.
+                // Evidencia Escritores (R6): lectoras que pidieron con escritoras pendientes.
                 if (evento.tipo == Tipo::Lectora &&
                     politica == Politica::Escritores &&
                     e_pendientes > 0) {
                     ++evidencia;
                 }
 
-                // Regla especifica Lectores (R3 y R6): si un lector pide cuando no hay
-                // escritor activo, la anotacion inmediatamente siguiente es su Entra.
+                // Regla especifica Lectores (R3 y R6): si una lectora pide cuando no hay
+                // escritora activa, la anotacion inmediatamente siguiente es su Entra.
                 if (evento.tipo == Tipo::Lectora &&
                     politica == Politica::Lectores &&
-                    e_activos == 0) {
+                    e_activas == 0) {
                     if (i + 1 >= traza.size()) {
                         return construir_fallo(
-                            mensaje + "en Politica::Lectores, lector pidio sin escritor activo "
+                            mensaje + "en Politica::Lectores, lectora pidio sin escritora activa "
                                       "pero la traza termino antes de su Entra.");
                     }
                     const AnotacionTraza& sig = traza[i + 1];
@@ -137,7 +125,7 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                         sig.tipo != Tipo::Lectora ||
                         sig.accion != Accion::Entra) {
                         return construir_fallo(
-                            mensaje + "en Politica::Lectores, lector pidio sin escritor activo "
+                            mensaje + "en Politica::Lectores, lectora pidio sin escritora activa "
                                       "pero la siguiente anotacion no fue su Entra.");
                     }
                 }
@@ -161,24 +149,24 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                 if (reg.tipo != evento.tipo) {
                     return construir_fallo(
                         mensaje + "inconsistencia de tipos entre Pide (" +
-                        nombre_tipo(reg.tipo) + ") y entre Entra (" + nombre_tipo(evento.tipo) + ").");
+                        nombre_tipo(reg.tipo) + ") y Entra (" + nombre_tipo(evento.tipo) + ").");
                 }
                 if (reg.turno != evento.turno) {
                     return construir_fallo(mensaje + "inconsistencia de turnos entre Pide y Entra.");
                 }
 
-                // Se verifica la exclusion entre los escritores y el no solapamiento con los lectores.
+                // Se verifica la exclusion entre las escritoras y el no solapamiento con las lectoras.
                 if (evento.tipo == Tipo::Escritora) {
-                    if (l_activos > 0 || e_activos > 0) {
+                    if (l_activas > 0 || e_activas > 0) {
                         return construir_fallo(
                             mensaje + "violacion de exclusion mutua al entrar escritora "
-                                      "(lectoras_activas=" + std::to_string(l_activos) +
-                            ", escritoras_activas=" + std::to_string(e_activos) + ").");
+                                      "(lectoras_activas=" + std::to_string(l_activas) +
+                            ", escritoras_activas=" + std::to_string(e_activas) + ").");
                     }
                 } else {
-                    if (e_activos > 0) {
+                    if (e_activas > 0) {
                         return construir_fallo(
-                            mensaje + "Violacion de la exclusion mutua: lector entro con un escritor en estado activo.");
+                            mensaje + "Violacion de la exclusion mutua: lectora entro con una escritora en estado activo.");
                     }
                 }
 
@@ -186,14 +174,14 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                 if (politica == Politica::Lectores) {
                     if (evento.tipo == Tipo::Escritora && l_pendientes > 0) {
                         return construir_fallo(
-                            mensaje + "Violacion de la Politica::Lectores (R3): escritor entro con " +
-                            std::to_string(l_pendientes) + " lector(es) pendiente(s).");
+                            mensaje + "Violacion de la Politica::Lectores (R3): escritora entro con " +
+                            std::to_string(l_pendientes) + " lectora(s) pendiente(s).");
                     }
                 } else if (politica == Politica::Escritores) {
                     if (evento.tipo == Tipo::Lectora && e_pendientes > 0) {
                         return construir_fallo(
-                            mensaje + "Violacion de la Politica::Escritores (R4): lector entro con " +
-                            std::to_string(e_pendientes) + " escritor(es) pendiente(s).");
+                            mensaje + "Violacion de la Politica::Escritores (R4): lectora entro con " +
+                            std::to_string(e_pendientes) + " escritora(s) pendiente(s).");
                     }
                 } else if (politica == Politica::Fifo) {
                     if (evento.turno != cont_entrada_fifo) {
@@ -210,7 +198,7 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                     if (politica == Politica::Lectores && e_pendientes > 0) {
                         ++evidencia;
                     }
-                    if (politica == Politica::Fifo && l_activos > 0) {
+                    if (politica == Politica::Fifo && l_activas > 0) {
                         ++evidencia;
                     }
                 }
@@ -219,10 +207,10 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
 
                 if (evento.tipo == Tipo::Lectora) {
                     --l_pendientes;
-                    ++l_activos;
+                    ++l_activas;
                 } else {
                     --e_pendientes;
-                    ++e_activos;
+                    ++e_activas;
                 }
                 break;
             }
@@ -246,15 +234,15 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
                 reg.turno = -1;
 
                 if (evento.tipo == Tipo::Lectora) {
-                    if (l_activos <= 0) {
-                        return construir_fallo(mensaje + "Sale de lector sin lectores activos.");
+                    if (l_activas <= 0) {
+                        return construir_fallo(mensaje + "Sale de lectora sin lectoras activas.");
                     }
-                    --l_activos;
+                    --l_activas;
                 } else {
-                    if (e_activos <= 0) {
-                        return construir_fallo(mensaje + "Sale de escritor sin escritores activos.");
+                    if (e_activas <= 0) {
+                        return construir_fallo(mensaje + "Sale de escritora sin escritoras activas.");
                     }
-                    --e_activos;
+                    --e_activas;
                 }
                 break;
             }
@@ -265,14 +253,14 @@ ResultadoVerificacion verificar_traza(const std::vector<AnotacionTraza>& traza,
     }
 
     // Cierre limpio: sin hebras pendientes ni activas al terminar (R6).
-    if (l_activos != 0 || e_activos != 0 ||
+    if (l_activas != 0 || e_activas != 0 ||
         l_pendientes != 0 || e_pendientes != 0) {
         return construir_fallo(
-            "Cierre no fue limpio: quedaron hebras pendientes o activas al terminar flujo"
-            "(lectores_activos=" + std::to_string(l_activos) +
-            ", escritores_activos=" + std::to_string(e_activos) +
-            ", lectores_pendientes=" + std::to_string(l_pendientes) +
-            ", escritores_pendientes=" + std::to_string(e_pendientes) + ").");
+            "Cierre no fue limpio: quedaron hebras pendientes o activas al terminar flujo "
+            "(lectoras_activas=" + std::to_string(l_activas) +
+            ", escritoras_activas=" + std::to_string(e_activas) +
+            ", lectoras_pendientes=" + std::to_string(l_pendientes) +
+            ", escritoras_pendientes=" + std::to_string(e_pendientes) + ").");
     }
 
     // Completar res.politica_ok, res.evidencia (indicador resumido) y res.detalle.
