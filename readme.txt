@@ -82,3 +82,10 @@ Integrantes:
    entrelazamientos ocurridos durante la ejecucion y detectan carreras de datos a
    nivel de memoria, pero no verifican reglas de prioridad ni garantizan ausencia
    de errores en todos los entrelazamientos posibles.
+
+--- ThreadSanitizer (ASLR en Linux / WSL) ---
+  Si al ejecutar ./rw_tsan aparece "FATAL: ThreadSanitizer: unexpected memory mapping",
+  desactiva temporalmente ASLR al lanzar el binario:
+
+  setarch $(uname -m) -R ./rw_tsan cond fifo 8 3 25 100 200
+  setarch $(uname -m) -R ./rw_tsan atomic escritores 8 3 25 100 200
